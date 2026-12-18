@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hyperliquid + 预测市场 量化交易控制台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #0b0f17; color: #e2e8f0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .card { background: #131a26; border: 1px solid #1e293b; border-radius: 0.75rem; }
+    .tab-btn.active { background: #2563eb; color: #fff; }
+    .mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- Top Bar -->
+  <header class="border-b border-slate-800 bg-[#0f1520] px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+    <div class="flex items-center gap-3">
+      <div class="w-3 h-3 rounded-full bg-emerald-400 animate-pulse" id="ws-dot"></div>
+      <h1 class="text-lg font-bold tracking-tight text-white">HL-Quant 量化分析与自动化交易控制台</h1>
+      <span class="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">Phase 3 · Paper &amp; Risk Ready</span>
+    </div>
+    <div class="flex items-center gap-3 text-sm">
+      <div id="risk-badge" class="px-3 py-1 rounded-full font-medium bg-emerald-950 text-emerald-300 border border-emerald-700">
+        风控状态: 正常监控
+      </div>
+      <button onclick="emergencyKill()" class="px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-semibold transition">
+        紧急全平 (/kill)
+      </button>
+      <button onclick="riskReset()" class="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs transition">
+        解锁风控
+      </button>
+    </div>
+  </header>
+
+  <!-- Navigation Tabs -->
+  <nav class="px-6 py-2.5 border-b border-slate-800 bg-[#0d131d] flex flex-wrap gap-2 text-sm">
+    <button class="tab-btn active px-3 py-1.5 rounded-lg" onclick="switchTab('console', this)">1. 策略与实盘控制台</button>
+    <button class="tab-btn px-3 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800" onclick="switchTab('markets', this)">2. 全市场终端 (含 HIP-3)</button>
+    <button class="tab-btn px-3 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800" onclick="switchTab('trader', this)">3. 交易员档案</button>
+    <button class="tab-btn px-3 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800" onclick="switchTab('whales', this)">4. 爆仓与多空比</button>
+    <button class="tab-btn px-3 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800" onclick="switchTab('cashflow', this)">5. 资金流向校准</button>
+    <button class="tab-btn px-3 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800" onclick="switchTab('backtest', this)">6. 回测压测面板</button>
+    <button class="tab-btn px-3 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800" onclick="switchTab('predictions', this)">7. Polymarket / Kalshi</button>
+  </nav>
+
+  <!-- Main Content -->
+  <main class="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+
+    <!-- 1. Console -->
+    <section id="tab-console" class="tab-pane space-y-6">
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div class="card p-4">
+          <div class="text-xs text-slate-400">模拟盘总权益 (Equity)</div>
+          <div class="text-2xl font-bold mono mt-1 text-white" id="paper-equity">$10,000.00</div>
+        </div>
+        <div class="card p-4">
+          <div class="text-xs text-slate-400">可用现金余额 (Cash)</div>
+          <div class="text-2xl font-bold mono mt-1 text-slate-200" id="paper-cash">$10,000.00</div>
+        </div>
+        <div class="card p-4">
+          <div class="text-xs text-slate-400">未实现盈亏 (uPnL)</div>
+          <div class="text-2xl font-bold mono mt-1" id="paper-upnl">$0.00</div>
+        </div>
+        <div class="card p-4 flex flex-col justify-between">
+          <div class="text-xs text-slate-400">L2 深度模拟下单测试</div>
+          <div class="flex gap-2 mt-2">
+            <button onclick="simOrder('BTC','long')" class="flex-1 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold">模拟做多 BTC $1k</button>
+            <button onclick="simOrder('BTC','close')" class="flex-1 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs font-semibold">平仓 BTC</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Strategies -->
+      <div class="card p-5">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="font-semibold text-white">策略引擎状态 (S1 ~ S4)</h2>
+          <button onclick="loadConsole()" class="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700">刷新状态</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="text-xs text-slate-400 border-b border-slate-800">
+              <tr><th class="py-2">策略 ID</th><th>运行模式</th><th>配额 (USD)</th><th>核心参数</th><th>切换模式</th></tr>
+            </thead>
+            <tbody id="strategies-tbody" class="divide-y divide-slate-800/60"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="card p-5">
+          <h3 class="font-semibold text-white mb-3">模拟盘当前持仓</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="text-slate-400 border-b border-slate-800"><tr><th class="py-2">策略</th><th>币种</th><th>方向</th><th>数量</th><th>均价</th><th>uPnL</th></tr></thead>
+              <tbody id="paper-pos-tbody" class="divide-y divide-slate-800/60 mono"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card p-5">
+          <h3 class="font-semibold text-white mb-3">模拟盘成交通知 (L2 吃单滑点审计)</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="text-slate-400 border-b border-slate-800"><tr><th class="py-2">币种</th><th>方向</th><th>成交价</th><th>最优价</th><th>滑点</th><th>手续费</th></tr></thead>
+              <tbody id="paper-orders-tbody" class="divide-y divide-slate-800/60 mono"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Markets -->
+    <section id="tab-markets" class="tab-pane hidden space-y-4">
+      <div class="card p-5">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h2 class="font-semibold text-white">全市场实时终端 (Main Perp + HIP-3 + Spot)</h2>
+            <p class="text-xs text-slate-400">支持 xyz:SP500 / xyz:XYZ100 / xyz:NVDA 与 @index 现货映射</p>
+          </div>
+          <button onclick="loadMarkets(true)" class="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white">同步 Hyperliquid 全市场</button>
+        </div>
+        <div class="overflow-x-auto max-h-[540px]">
+          <table class="w-full text-xs text-left">
+            <thead class="text-slate-400 border-b border-slate-800 sticky top-0 bg-[#131a26]">
+              <tr><th class="py-2">币种</th><th>类型</th><th>MarkPx</th><th>OraclePx</th><th>基差</th><th>年化资金费率</th><th>24h 成交额</th></tr>
+            </thead>
+            <tbody id="markets-tbody" class="divide-y divide-slate-800/60 mono"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Trader Profile -->
+    <section id="tab-trader" class="tab-pane hidden space-y-4">
+      <div class="card p-5">
+        <div class="flex flex-wrap gap-3 items-center mb-4">
+          <input id="trader-addr" type="text" value="0xbf732ea04197942783e34730ed6e0f6099575d58" class="flex-1 min-w-[300px] bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm mono text-white" />
+          <button onclick="loadTrader()" class="px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 text-sm font-semibold text-white">透视交易员档案</button>
+        </div>
+        <div id="trader-summary" class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4 text-xs"></div>
+        <h3 class="font-semibold text-sm text-white mb-2">已完成回合 (Completed Trades - 按 oid 聚合 &amp; 反手拆分)</h3>
+        <div class="overflow-x-auto max-h-[420px]">
+          <table class="w-full text-xs text-left">
+            <thead class="text-slate-400 border-b border-slate-800">
+              <tr><th class="py-2">币种</th><th>方向</th><th>开仓均价</th><th>平仓均价</th><th>毛利</th><th>手续费</th><th>Funding</th><th>净收益</th><th>不完整开仓</th></tr>
+            </thead>
+            <tbody id="completed-tbody" class="divide-y divide-slate-800/60 mono"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Whales & Liquidations -->
+    <section id="tab-whales" class="tab-pane hidden space-y-4">
+      <div class="card p-5">
+        <h2 class="font-semibold text-white mb-3">巨鲸多空比 &amp; 强平距离分布</h2>
+        <div id="whale-metrics" class="text-sm text-slate-300">查询交易员或运行同步后将展示实时多空比与 0-5% / 5-15% / 15-30% / 30%+ 强平距离分桶。</div>
+      </div>
+    </section>
+
+    <!-- 5. Cash Flow -->
+    <section id="tab-cashflow" class="tab-pane hidden space-y-4">
+      <div class="card p-5">
+        <h2 class="font-semibold text-white mb-3">资金流向精确校准 (剔除 accountClassTransfer 内部划转)</h2>
+        <div id="cashflow-box" class="text-sm text-slate-300">请先在「3. 交易员档案」输入地址点击查询，即可在此查看精确校准后的净入金与充提明细。</div>
+      </div>
+    </section>
+
+    <!-- 6. Backtest -->
+    <section id="tab-backtest" class="tab-pane hidden space-y-4">
+      <div class="card p-5 space-y-4">
+        <div class="flex flex-wrap gap-3 items-end">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">目标地址</label>
+            <input id="bt-addr" type="text" value="0xbf732ea04197942783e34730ed6e0f6099575d58" class="w-80 bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-xs mono" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">单边滑点</label>
+            <input id="bt-slip" type="number" step="0.0001" value="0.0008" class="w-28 bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-xs mono" />
+          </div>
+          <button onclick="runBacktest(true)" class="px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">运行本地压测 Demo</button>
+          <button onclick="runBacktest(false)" class="px-4 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white">回测链上实盘历史</button>
+        </div>
+        <div id="bt-report" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs"></div>
+      </div>
+    </section>
+
+    <!-- 7. Predictions -->
+    <section id="tab-predictions" class="tab-pane hidden space-y-4">
+      <div class="card p-5">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="font-semibold text-white">Polymarket &amp; Kalshi 宏观事件隐含概率</h2>
+          <button onclick="loadPredictions(true)" class="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white">同步预测市场</button>
+        </div>
+        <div class="overflow-x-auto max-h-[500px]">
+          <table class="w-full text-xs text-left">
+            <thead class="text-slate-400 border-b border-slate-800">
+              <tr><th class="py-2">来源</th><th>事件标题</th><th>Yes 概率</th><th>No 概率</th><th>24h 成交量</th></tr>
+            </thead>
+            <tbody id="pred-tbody" class="divide-y divide-slate-800/60 mono"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function switchTab(id, btn) {
+      document.querySelectorAll('.tab-pane').forEach(el => el.classList.add('hidden'));
+      document.getElementById('tab-' + id).classList.remove('hidden');
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.classList.remove('active');
+        b.classList.add('text-slate-300');
+      });
+      btn.classList.add('active');
+      btn.classList.remove('text-slate-300');
+    }
+
+    const fmtUsd = (v) => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    async function loadConsole() {
+      const res = await fetch('/api/console/state');
+      const data = await res.json();
+      document.getElementById('paper-equity').textContent = fmtUsd(data.paper.total_equity_usd);
+      document.getElementById('paper-cash').textContent = fmtUsd(data.paper.cash_balance_usd);
+      const upnlEl = document.getElementById('paper-upnl');
+      upnlEl.textContent = fmtUsd(data.paper.unrealized_pnl_usd);
+      upnlEl.className = 'text-2xl font-bold mono mt-1 ' + (data.paper.unrealized_pnl_usd >= 0 ? 'text-emerald-400' : 'text-rose-400');
+
+      const badge = document.getElementById('risk-badge');
+      if (data.risk.locked) {
+        badge.textContent = '风控熔断中: ' + (data.risk.circuit_breaker_reason || 'locked');
+        badge.className = 'px-3 py-1 rounded-full font-medium bg-rose-950 text-rose-300 border border-rose-700';
+      } else {
+        badge.textContent = '风控状态: 正常监控 (MaxLev ' + data.risk.max_leverage + 'x)';
+        badge.className = 'px-3 py-1 rounded-full font-medium bg-emerald-950 text-emerald-300 border border-emerald-700';
+      }
+
+      const stBody = document.getElementById('strategies-tbody');
+      stBody.innerHTML = data.strategies.map(s => `
+        <tr>
+          <td class="py-2.5 font-medium text-white">${s.strategy_id}</td>
+          <td><span class="px-2 py-0.5 rounded text-xs ${s.mode === 'paper' ? 'bg-blue-900 text-blue-200' : s.mode === 'live' ? 'bg-emerald-900 text-emerald-200' : 'bg-slate-800 text-slate-400'}">${s.mode.toUpperCase()}</span></td>
+          <td class="mono">${fmtUsd(s.allocated_capital_usd)}</td>
+          <td class="text-xs text-slate-400 truncate max-w-xs">${JSON.stringify(s.params).slice(0, 65)}...</td>
+          <td class="space-x-1">
+            <button onclick="setMode('${s.strategy_id}','off')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-xs">Off</button>
+            <button onclick="setMode('${s.strategy_id}','paper')" class="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-600 text-xs">Paper</button>
+            <button onclick="setMode('${s.strategy_id}','live')" class="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-xs">Live</button>
+          </td>
+        </tr>
+      `).join('');
+
+      document.getElementById('paper-pos-tbody').innerHTML = data.paper.positions.map(p => `
+        <tr><td class="py-1.5">${p.strategy_id}</td><td>${p.coin}</td><td class="${p.side==='long'?'text-emerald-400':'text-rose-400'}">${p.side}</td><td>${p.size.toFixed(4)}</td><td>${p.entry_px.toFixed(2)}</td><td>${fmtUsd(p.unrealized_pnl_usd)}</td></tr>
+      `).join('') || '<tr><td colspan="6" class="py-3 text-slate-500 text-center">暂无模拟盘持仓</td></tr>';
+
+      document.getElementById('paper-orders-tbody').innerHTML = data.paper.orders.map(o => `
+        <tr><td class="py-1.5">${o.coin}</td><td>${o.side}</td><td>${o.fill_px.toFixed(2)}</td><td>${o.best_px.toFixed(2)}</td><td>${(o.slippage_pct*100).toFixed(3)}%</td><td>${fmtUsd(o.fee_usd)}</td></tr>
+      `).join('') || '<tr><td colspan="6" class="py-3 text-slate-500 text-center">暂无成交记录</td></tr>';
+    }
+
+    async function setMode(id, mode) {
+      await fetch('/api/console/strategy/' + id, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ mode })
+      });
+      await loadConsole();
+    }
+
+    async function simOrder(coin, direction) {
+      const res = await fetch('/api/console/paper/simulate-order', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ coin, direction, target_notional_usd: 1000 })
+      });
+      if (!res.ok) { const e = await res.json(); alert(e.detail); }
+      await loadConsole();
+    }
+
+    async function emergencyKill() {
+      await fetch('/api/console/emergency-kill', { method: 'POST' });
+      await loadConsole();
+    }
+
+    async function riskReset() {
+      await fetch('/api/console/risk-reset', { method: 'POST' });
+      await loadConsole();
+    }
+
+    async function loadMarkets(refresh = false) {
+      const res = await fetch('/api/markets?refresh=' + refresh);
+      if (!res.ok) { alert('同步市场失败，请检查网络连接'); return; }
+      const data = await res.json();
+      document.getElementById('markets-tbody').innerHTML = data.markets.slice(0, 100).map(m => `
+        <tr>
+          <td class="py-1.5 font-semibold text-white">${m.coin}</td>
+          <td><span class="px-1.5 py-0.5 rounded bg-slate-800">${m.market_type}</span></td>
+          <td>${m.mark_px.toFixed(4)}</td>
+          <td>${m.oracle_px.toFixed(4)}</td>
+          <td class="${Math.abs(m.basis_rate)>0.005?'text-amber-400':''}">${(m.basis_rate*100).toFixed(3)}%</td>
+          <td class="${m.funding_annualized>0.3?'text-emerald-400':''}">${(m.funding_annualized*100).toFixed(2)}%</td>
+          <td>${fmtUsd(m.volume_24h)}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function loadTrader() {
+      const addr = document.getElementById('trader-addr').value.trim();
+      const res = await fetch('/api/trader/' + addr);
+      if (!res.ok) { alert('获取交易员档案失败'); return; }
+      const d = await res.json();
+      const s = d.summary;
+      document.getElementById('trader-summary').innerHTML = `
+        <div class="card p-3"><div class="text-slate-400">总估值</div><div class="font-bold mono text-white">${fmtUsd(s.total_account_value_usd)}</div></div>
+        <div class="card p-3"><div class="text-slate-400">Perp + HIP-3</div><div class="font-bold mono">${fmtUsd(s.perp_equity_usd + s.hip3_equity_usd)}</div></div>
+        <div class="card p-3"><div class="text-slate-400">Spot + Staked</div><div class="font-bold mono">${fmtUsd(s.spot_equity_usd + s.staked_hype_usd)}</div></div>
+        <div class="card p-3"><div class="text-slate-400">All-Time PnL</div><div class="font-bold mono">${fmtUsd(s.all_time_pnl_usd)}</div></div>
+        <div class="card p-3"><div class="text-slate-400">校准净入金</div><div class="font-bold mono">${fmtUsd(s.net_inflow_usd)}</div></div>
+      `;
+      document.getElementById('completed-tbody').innerHTML = d.completed_trades.map(t => `
+        <tr>
+          <td class="py-1.5 text-white">${t.coin}</td>
+          <td class="${t.side==='long'?'text-emerald-400':'text-rose-400'}">${t.side}</td>
+          <td>${t.entry_px.toFixed(4)}</td><td>${t.exit_px.toFixed(4)}</td>
+          <td>${fmtUsd(t.gross_pnl)}</td><td>${fmtUsd(t.total_fee)}</td><td>${fmtUsd(t.funding_usd)}</td>
+          <td class="${t.net_pnl>=0?'text-emerald-400':'text-rose-400'}">${fmtUsd(t.net_pnl)}</td>
+          <td>${t.incomplete_entry ? '⚠️ 是' : '否'}</td>
+        </tr>
+      `).join('');
+      const cf = d.cash_flow;
+      document.getElementById('cashflow-box').innerHTML = `
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mono text-xs">
+          <div class="card p-3"><div class="text-slate-400">精确校准净流入</div><div class="text-base font-bold text-white">${fmtUsd(cf.calibrated_net_inflow_usd)}</div></div>
+          <div class="card p-3"><div class="text-slate-400">外部总充值</div><div class="text-base font-bold text-emerald-400">${fmtUsd(cf.external_deposits_usd)}</div></div>
+          <div class="card p-3"><div class="text-slate-400">外部总提现</div><div class="text-base font-bold text-rose-400">${fmtUsd(cf.external_withdrawals_usd)}</div></div>
+          <div class="card p-3"><div class="text-slate-400">内部划转 (不计入金)</div><div class="text-base font-bold text-slate-300">${fmtUsd(cf.internal_transfer_volume_usd)}</div></div>
+        </div>
+      `;
+    }
+
+    async function runBacktest(demoMode) {
+      const address = document.getElementById('bt-addr').value.trim();
+      const slippage_pct = parseFloat(document.getElementById('bt-slip').value || '0.0008');
+      const res = await fetch('/api/backtest/run', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ address, slippage_pct, demo_mode: demoMode })
+      });
+      if (!res.ok) { alert('回测运行失败'); return; }
+      const r = await res.json();
+      document.getElementById('bt-report').innerHTML = `
+        <div class="card p-3"><div class="text-slate-400">扣费滑点净收益</div><div class="text-lg font-bold mono ${r.net_pnl_usd>=0?'text-emerald-400':'text-rose-400'}">${fmtUsd(r.net_pnl_usd)} (${r.roi_pct.toFixed(2)}%)</div></div>
+        <div class="card p-3"><div class="text-slate-400">无滑点理想收益</div><div class="text-lg font-bold mono text-white">${fmtUsd(r.ideal_net_pnl_usd)} (滑点损耗 ${fmtUsd(r.slippage_drag_usd)})</div></div>
+        <div class="card p-3"><div class="text-slate-400">去极值收益 (剔除前2笔)</div><div class="text-lg font-bold mono">${fmtUsd(r.outlier_trimmed_pnl_usd)}</div></div>
+        <div class="card p-3"><div class="text-slate-400">胜率 / PF / MaxDD</div><div class="text-lg font-bold mono">${r.win_rate_pct.toFixed(1)}% / ${r.profit_factor.toFixed(2)} / ${r.max_drawdown_pct.toFixed(2)}%</div></div>
+      `;
+    }
+
+    async function loadPredictions(refresh = false) {
+      const res = await fetch('/api/predictions?refresh=' + refresh);
+      if (!res.ok) { alert('同步预测市场失败'); return; }
+      const data = await res.json();
+      document.getElementById('pred-tbody').innerHTML = data.markets.map(m => `
+        <tr>
+          <td class="py-1.5 uppercase">${m.source}</td>
+          <td class="text-white font-sans">${m.title}</td>
+          <td class="text-emerald-400">${(m.yes_prob*100).toFixed(1)}%</td>
+          <td class="text-rose-400">${(m.no_prob*100).toFixed(1)}%</td>
+          <td>${fmtUsd(m.volume_24h)}</td>
+        </tr>
+      `).join('');
+    }
+
+    loadConsole();
+  </script>
+</body>
+</html>
